@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { formatPriceNumber } from '@/utils/formatters'
-import { vehiclesService, type Vehicle } from '@/services/vehicles.service'
+import { vehiclesService, pickModel, type Vehicle } from '@/services/vehicles.service'
 import { favoritesService } from '@/services/favorites.service'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/store/auth.store'
@@ -23,6 +23,7 @@ export function VehicleDetail() {
   const [message, setMessage] = useState('')
   const [sendingMsg, setSendingMsg] = useState(false)
   const [msgSent, setMsgSent] = useState(false)
+  const [msgError, setMsgError] = useState('')
 
   useEffect(() => {
     if (!id) return
@@ -43,9 +44,14 @@ export function VehicleDetail() {
   async function toggleFavorite() {
     if (!user) { navigate('/login'); return }
     setSavingFav(true)
-    const res = await favoritesService.toggle(id!)
-    setSaved(res.saved)
-    setSavingFav(false)
+    try {
+      const res = await favoritesService.toggle(id!)
+      setSaved(res.saved)
+    } catch {
+      // el corazón queda como estaba; el usuario puede reintentar
+    } finally {
+      setSavingFav(false)
+    }
   }
 
   async function sendMessage(e: React.FormEvent) {
@@ -53,9 +59,16 @@ export function VehicleDetail() {
     if (!user) { navigate('/login'); return }
     if (!message.trim()) return
     setSendingMsg(true)
-    await api.post('/messages', { receiver_id: vehicle!.seller_id, vehicle_id: id, content: message })
-    setMsgSent(true)
-    setSendingMsg(false)
+    setMsgError('')
+    try {
+      await api.post('/messages', { receiver_id: vehicle!.seller_id, vehicle_id: id, content: message })
+      setMsgSent(true)
+    } catch (err: any) {
+      const detail = err.response?.data?.message
+      setMsgError(typeof detail === 'string' ? detail : 'No se pudo enviar el mensaje. Inténtalo de nuevo.')
+    } finally {
+      setSendingMsg(false)
+    }
   }
 
   if (loading) return (
@@ -67,7 +80,7 @@ export function VehicleDetail() {
   if (!vehicle) return (
     <div className="flex flex-col items-center justify-center min-h-[60vh] px-[var(--spacing-gutter)] text-center">
       <p className="label-caps text-[var(--color-primary)] mb-4">404</p>
-      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 40, fontWeight: 700 }} className="mb-6">Vehículo no encontrado</h1>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(28px, 8vw, 40px)', fontWeight: 700 }} className="mb-6">Vehículo no encontrado</h1>
       <Link to="/catalog" className="glow-primary px-8 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all">
         VER CATÁLOGO
       </Link>
@@ -113,7 +126,7 @@ export function VehicleDetail() {
             {vehicle.has_3d_model && (
               <div className="absolute top-4 left-4 flex items-center gap-2 glass-card px-3 py-2 rounded-lg z-10">
                 <span className="material-symbols-outlined text-[var(--color-primary)] text-base">view_in_ar</span>
-                <span className="label-caps text-[var(--color-primary)] text-[10px]">VISTA 3D DISPONIBLE</span>
+                <span className="label-caps text-[var(--color-primary)] text-[11px]">VISTA 3D DISPONIBLE</span>
               </div>
             )}
             {images.length > 1 && (
@@ -165,27 +178,27 @@ export function VehicleDetail() {
           )}
 
           {vehicle.has_3d_model && (() => {
-            const model = vehicle.vehicle_3d_models?.[0]
+            const model = pickModel(vehicle.vehicle_3d_models)
             const modelUrl = model?.status === 'completed' ? model.model_url : null
             return (
               <div className="glass-card rounded-xl overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-outline-variant)]/30">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-[var(--color-primary)] animate-pulse" />
-                    <span className="label-caps text-[var(--color-primary)] text-[10px]">VISTA 3D EN VIVO</span>
+                    <span className="label-caps text-[var(--color-primary)] text-[11px]">VISTA 3D EN VIVO</span>
                   </div>
                   <span className="mono-spec text-[var(--color-on-surface-variant)] text-xs">Gaussian Splatting</span>
                 </div>
                 {modelUrl ? (
                   <iframe
                     src={`/splat-viewer.html?url=${encodeURIComponent(modelUrl)}`}
-                    className="w-full border-0"
-                    style={{ height: 360 }}
+                    className="w-full border-0 h-[360px] sm:h-[480px]"
                     title="Visor 3D Gaussian Splatting"
-                    allow="cross-origin-isolated"
+                    allow="cross-origin-isolated; fullscreen"
+                    allowFullScreen
                   />
                 ) : (
-                  <div className="h-40 flex flex-col items-center justify-center gap-3 bg-[var(--color-surface-container-lowest)]">
+                  <div className="h-40 flex flex-col items-center justify-center gap-3 bg-[var(--color-surface-well)]">
                     <span className="material-symbols-outlined text-[var(--color-outline)]" style={{ fontSize: 40, fontVariationSettings: "'FILL' 1" }}>hourglass_empty</span>
                     <p className="label-caps text-[var(--color-on-surface-variant)] text-xs">Modelo 3D en procesamiento…</p>
                   </div>
@@ -199,9 +212,9 @@ export function VehicleDetail() {
         <div className="flex flex-col gap-6">
           <div>
             <p className="label-caps text-[var(--color-on-surface-variant)] mb-1">{vehicle.year} · {vehicle.brand}</p>
-            <h1 style={{ fontFamily: 'var(--font-headline)', fontSize: 36, fontWeight: 700, lineHeight: 1.2 }} className="mb-3">{vehicle.model}</h1>
+            <h1 style={{ fontFamily: 'var(--font-headline)', fontSize: 'clamp(28px, 8vw, 36px)', fontWeight: 700, lineHeight: 1.2 }} className="mb-3">{vehicle.model}</h1>
             <p className="flex items-baseline gap-2">
-              <span style={{ fontFamily: 'var(--font-display)', fontSize: 40, fontWeight: 700 }} className="text-[var(--color-on-surface)]">
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(30px, 9vw, 40px)', fontWeight: 700 }} className="text-[var(--color-on-surface)]">
                 {formatPriceNumber(vehicle.price)}
               </span>
               <span className="label-caps text-[var(--color-on-surface-variant)] text-xs">CLP</span>
@@ -227,6 +240,7 @@ export function VehicleDetail() {
                   <textarea value={message} onChange={(e) => setMessage(e.target.value)}
                     placeholder="Hola, me interesa este vehículo..." rows={3} required
                     className="w-full bg-[var(--color-surface-container)] border border-[var(--color-outline-variant)]/30 rounded-lg px-3 py-2 text-sm text-[var(--color-on-surface)] outline-none focus:border-[var(--color-primary)]/50 placeholder:text-[var(--color-outline)] resize-none" />
+                  {msgError && <p className="text-[var(--color-secondary)] text-sm">{msgError}</p>}
                   <button type="submit" disabled={sendingMsg}
                     className="glow-primary w-full py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all flex items-center justify-center gap-2 disabled:opacity-60">
                     <span className="material-symbols-outlined text-base">{sendingMsg ? 'progress_activity' : 'send'}</span>
@@ -251,7 +265,7 @@ export function VehicleDetail() {
                   <div key={label} className="flex items-start gap-3">
                     <span className="material-symbols-outlined text-[var(--color-primary)] text-base mt-0.5">{icon}</span>
                     <div>
-                      <p className="label-caps text-[var(--color-on-surface-variant)] text-[10px]">{label}</p>
+                      <p className="label-caps text-[var(--color-on-surface-variant)] text-[11px]">{label}</p>
                       <p className="mono-spec text-[var(--color-on-surface)] text-sm">{value}</p>
                     </div>
                   </div>

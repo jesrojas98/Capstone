@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { vehiclesService } from '@/services/vehicles.service'
 import { useAuthStore, getUserRole } from '@/store/auth.store'
-import { formatPriceNumber } from '@/utils/formatters'
+import { formatPriceNumber, formatDigits, parseDigits } from '@/utils/formatters'
 import { CHILE_REGIONS } from '@/data/chileLocations'
 import { VEHICLE_CATALOG } from '@/data/vehicleCatalog'
 
@@ -333,16 +333,16 @@ export function EditVehicle() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <Field label="PRECIO (CLP)">
               <div className="relative">
-                <input className={`${inputCls} pr-14`} type="number" value={form.price}
-                  onChange={(e) => set('price', e.target.value)} required min={0} placeholder="ej. 12000000" />
+                <input className={`${inputCls} pr-14`} type="text" inputMode="numeric" value={formatDigits(form.price)}
+                  onChange={(e) => set('price', parseDigits(e.target.value))} required placeholder="ej. 12.000.000" />
                 <span className="absolute right-4 top-1/2 -translate-y-1/2 label-caps text-[var(--color-outline)] text-[10px]">CLP</span>
               </div>
               {form.price && <p className="text-[var(--color-primary)] text-xs mt-1.5">{formatPriceNumber(Number(form.price))} CLP</p>}
             </Field>
             <Field label="KILOMETRAJE">
               <div className="relative">
-                <input className={`${inputCls} pr-10`} type="number" value={form.mileage}
-                  onChange={(e) => set('mileage', e.target.value)} required min={0} placeholder="ej. 50000" />
+                <input className={`${inputCls} pr-10`} type="text" inputMode="numeric" value={formatDigits(form.mileage)}
+                  onChange={(e) => set('mileage', parseDigits(e.target.value))} required placeholder="ej. 50.000" />
                 <span className="absolute right-4 top-1/2 -translate-y-1/2 label-caps text-[var(--color-outline)] text-[10px]">KM</span>
               </div>
             </Field>
@@ -451,15 +451,15 @@ export function EditVehicle() {
         </Field>
 
         {/* Acciones */}
-        <div className="flex justify-between pt-2">
+        <div className="flex justify-between gap-3 pt-2">
           <button type="button" onClick={() => navigate(-1)}
-            className="px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps text-xs rounded-lg hover:bg-[var(--color-surface-container)] transition-all">
+            className="shrink-0 whitespace-nowrap px-4 sm:px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps text-xs rounded-lg hover:bg-[var(--color-surface-container)] transition-all">
             CANCELAR
           </button>
           <button type="submit" disabled={saving || !form.brand || !form.model || !form.location}
-            className="glow-primary px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps text-xs font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all disabled:opacity-50 flex items-center gap-2">
+            className="glow-primary flex-1 sm:flex-none min-w-0 whitespace-nowrap px-4 sm:px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps text-xs font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all disabled:opacity-50 flex items-center justify-center gap-2">
             {saving
-              ? <><span className="w-4 h-4 border-2 border-[var(--color-on-primary-container)]/30 border-t-[var(--color-on-primary-container)] rounded-full animate-spin" />GUARDANDO...</>
+              ? <><span className="shrink-0 w-4 h-4 border-2 border-[var(--color-on-primary-container)]/30 border-t-[var(--color-on-primary-container)] rounded-full animate-spin" />GUARDANDO...</>
               : <><span className="material-symbols-outlined text-base">save</span>GUARDAR CAMBIOS</>}
           </button>
         </div>

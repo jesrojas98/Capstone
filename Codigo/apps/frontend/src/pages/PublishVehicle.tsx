@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { vehiclesService } from '@/services/vehicles.service'
 import { StepInfo } from '@/components/publish/StepInfo'
 import { StepPhotos } from '@/components/publish/StepPhotos'
 import { Step3D } from '@/components/publish/Step3D'
@@ -45,6 +47,33 @@ export function PublishVehicle() {
     ...INITIAL_FORM,
     reconstructionImages: ANGLES.map((a) => ({ ...a, file: null })),
   })
+  // ?draft=<id>: continuar un borrador cuya subida de fotos falló. Se reutiliza el mismo vehículo (no se crea otro)
+  const [params] = useSearchParams()
+  const draftId = params.get('draft')
+  const [draftState, setDraftState] = useState<'none' | 'loading' | 'ready' | 'error'>(draftId ? 'loading' : 'none')
+
+  useEffect(() => {
+    if (!draftId) return
+    let cancelled = false
+    vehiclesService.getOne(draftId)
+      .then((v) => {
+        if (cancelled) return
+        if (v.status !== 'draft') { setDraftState('error'); return }
+        const text = (x: unknown) => (x === null || x === undefined ? '' : String(x))
+        setForm((f) => ({
+          ...f,
+          brand: text(v.brand), model: text(v.model), year: text(v.year),
+          price: text(v.price), mileage: text(v.mileage),
+          transmission: text(v.transmission), fuelType: text(v.fuel_type), bodyType: text(v.body_type),
+          color: text(v.color), doors: text(v.doors), location: text(v.location),
+          region: text(v.region), description: text(v.description),
+        }))
+        setStep(2) // los datos ya están: se sigue en las fotos (se puede volver al paso 1 para revisarlos)
+        setDraftState('ready')
+      })
+      .catch(() => { if (!cancelled) setDraftState('error') })
+    return () => { cancelled = true }
+  }, [draftId])
 
   function updateForm(fields: Partial<VehicleForm>) {
     setForm((f) => ({ ...f, ...fields }))
@@ -53,18 +82,39 @@ export function PublishVehicle() {
   function next() { setStep((s) => Math.min(s + 1, 4)) }
   function prev() { setStep((s) => Math.max(s - 1, 1)) }
 
+  if (draftState === 'loading' || draftState === 'error') {
+    return (
+      <div className="px-4 py-16 max-w-md mx-auto text-center flex flex-col items-center gap-4">
+        {draftState === 'loading' ? (
+          <>
+            <span className="material-symbols-outlined text-[var(--color-primary)] animate-spin" style={{ fontSize: 36 }}>progress_activity</span>
+            <p className="text-[var(--color-on-surface-variant)] text-sm">Cargando el borrador…</p>
+          </>
+        ) : (
+          <>
+            <span className="material-symbols-outlined text-[var(--color-outline)]" style={{ fontSize: 40 }}>draft</span>
+            <p className="text-[var(--color-on-surface-variant)] text-sm">
+              No se encontró ese borrador o ya fue publicado.
+            </p>
+            <Link to="/dashboard" className="label-caps text-xs text-[var(--color-primary)] hover:underline">VOLVER A MIS PUBLICACIONES</Link>
+          </>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <div className="px-[var(--spacing-gutter)] py-12 max-w-4xl mx-auto">
+    <div className="px-4 sm:px-[var(--spacing-gutter)] py-6 sm:py-12 max-w-4xl mx-auto">
       {/* Título */}
-      <div className="mb-10">
-        <p className="label-caps text-[var(--color-primary)] mb-2">NUEVO AVISO</p>
-        <h1 style={{ fontFamily: 'var(--font-headline)', fontSize: 32, fontWeight: 700 }}>
+      <div className="mb-6 sm:mb-10">
+        <p className="label-caps text-[var(--color-primary)] mb-2">{draftId ? 'CONTINUAR BORRADOR' : 'NUEVO AVISO'}</p>
+        <h1 className="text-[28px] sm:text-[32px]" style={{ fontFamily: 'var(--font-headline)', fontWeight: 700 }}>
           Publicar vehículo
         </h1>
       </div>
 
       {/* Stepper */}
-      <div className="flex items-center mb-10">
+      <div className="flex items-center mb-3 sm:mb-10">
         {STEPS.map((s, i) => (
           <div key={s.id} className="flex items-center flex-1 last:flex-none">
             <button
@@ -88,18 +138,23 @@ export function PublishVehicle() {
               </span>
             </button>
             {i < STEPS.length - 1 && (
-              <div className={`flex-1 h-px mx-3 transition-colors ${step > s.id ? 'bg-[var(--color-primary)]/50' : 'bg-[var(--color-outline-variant)]/30'}`} />
+              <div className={`flex-1 h-px mx-2 sm:mx-3 transition-colors ${step > s.id ? 'bg-[var(--color-primary)]/50' : 'bg-[var(--color-outline-variant)]/30'}`} />
             )}
           </div>
         ))}
       </div>
 
+      {/* Etiqueta del paso actual (móvil: el stepper solo muestra íconos) */}
+      <p className="sm:hidden label-caps text-xs text-[var(--color-primary)] mb-5">
+        PASO {step} DE {STEPS.length} · {STEPS[step - 1].label.toUpperCase()}
+      </p>
+
       {/* Contenido del paso */}
-      <div className="glass-card rounded-2xl p-8">
+      <div className="glass-card rounded-2xl p-4 sm:p-8">
         {step === 1 && <StepInfo form={form} onChange={updateForm} onNext={next} />}
         {step === 2 && <StepPhotos form={form} onChange={updateForm} onNext={next} onPrev={prev} />}
         {step === 3 && <Step3D form={form} onChange={updateForm} onNext={next} onPrev={prev} />}
-        {step === 4 && <StepReview form={form} onPrev={prev} />}
+        {step === 4 && <StepReview form={form} onPrev={prev} draftId={draftId} />}
       </div>
     </div>
   )
@@ -126,8 +181,5 @@ export const ANGLES = [
   { angle: 'underbody',       label: 'Piso / zócalo' },
   { angle: 'windshield',      label: 'Parabrisas' },
   { angle: 'rear-window',     label: 'Luneta trasera' },
-  { angle: 'interior-front',  label: 'Interior delantero' },
-  { angle: 'interior-rear',   label: 'Interior trasero' },
-  { angle: 'dashboard',       label: 'Tablero' },
   { angle: 'engine',          label: 'Motor (opcional)' },
 ]

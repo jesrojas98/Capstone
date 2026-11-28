@@ -35,6 +35,12 @@ export function StepPhotos({ form, onChange, onNext, onPrev }: Props) {
         Sube entre 4 y 20 fotos que representen bien el vehículo (exterior, interior, detalles).
         Estas fotos se mostrarán en el catálogo.
       </p>
+      <div className="flex items-start gap-3 bg-[var(--color-primary)]/5 border border-[var(--color-primary)]/20 rounded-lg px-4 py-3 mb-6">
+        <span className="material-symbols-outlined text-[var(--color-primary)] text-base mt-0.5">view_in_ar</span>
+        <p className="text-[var(--color-on-surface-variant)] text-sm">
+          La <span className="text-[var(--color-primary)] font-medium">captura guiada con la cámara</span> para generar el modelo 3D está en el siguiente paso, <span className="font-medium">Vista 3D</span>.
+        </p>
+      </div>
 
       {/* Zona de drop */}
       <div
@@ -112,11 +118,11 @@ export function StepPhotos({ form, onChange, onNext, onPrev }: Props) {
       </div>
 
       {/* Navegación */}
-      <div className="flex justify-between">
+      <div className="flex justify-between gap-3">
         <button
           type="button"
           onClick={onPrev}
-          className="px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all flex items-center gap-2"
+          className="shrink-0 whitespace-nowrap px-4 sm:px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all flex items-center gap-2"
         >
           <span className="material-symbols-outlined text-base">arrow_back</span>
           ANTERIOR
@@ -125,7 +131,7 @@ export function StepPhotos({ form, onChange, onNext, onPrev }: Props) {
           type="button"
           onClick={onNext}
           disabled={form.galleryImages.length < 4}
-          className="glow-primary px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[var(--color-primary-container)]"
+          className="glow-primary flex-1 sm:flex-none min-w-0 whitespace-nowrap px-4 sm:px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[var(--color-primary-container)]"
         >
           SIGUIENTE
           <span className="material-symbols-outlined text-base">arrow_forward</span>

@@ -75,4 +75,7 @@ coverage/
 
 # Documentos de planificación local
 AUTOSPLAT.md
-UI/
+/UI/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

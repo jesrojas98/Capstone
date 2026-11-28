@@ -1,16 +1,40 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { VehicleForm } from '@/pages/PublishVehicle'
 import { formatPriceNumber } from '@/utils/formatters'
 import { api } from '@/lib/api'
+import { GALLERY_IMAGE, RECONSTRUCTION_IMAGE, prepareImage } from '@/utils/prepareImage'
 
 interface Props {
   form: VehicleForm
   onPrev: () => void
+  /** Borrador existente a completar (su subida de fotos falló antes): no se crea otro vehículo */
+  draftId?: string | null
+}
+
+function vehiclePayload(form: VehicleForm) {
+  return {
+    brand: form.brand,
+    model: form.model,
+    year: Number(form.year),
+    price: Number(form.price),
+    mileage: Number(form.mileage),
+    transmission: form.transmission || undefined,
+    fuel_type: form.fuelType || undefined,
+    body_type: form.bodyType || undefined,
+    color: form.color || undefined,
+    doors: form.doors ? Number(form.doors) : undefined,
+    location: form.location,
+    region: form.region || undefined,
+    description: form.description || undefined,
+  }
 }
 
 const FUEL_LABEL: Record<string, string> = { gasoline: 'Bencina', diesel: 'Diésel', electric: 'Eléctrico', hybrid: 'Híbrido' }
 const TRANSMISSION_LABEL: Record<string, string> = { manual: 'Manual', automatic: 'Automático', cvt: 'CVT' }
+
+const RECON_BATCH_SIZE = 10
+const GALLERY_BATCH_SIZE = 5
 
 const STEPS_PUBLISH = [
   'Creando publicación...',
@@ -19,67 +43,109 @@ const STEPS_PUBLISH = [
   'Publicando vehículo...',
 ]
 
-export function StepReview({ form, onPrev }: Props) {
+const STEP_FAILED = [
+  'No se pudo crear la publicación',
+  'No se pudieron subir las fotos de galería',
+  'No se pudieron subir las fotos para el 3D',
+  'No se pudo publicar el vehículo',
+]
+
+function describePublishError(err: any, step: number): string {
+  const res = err?.response
+  if (!res) {
+    return `${STEP_FAILED[step]}: no hay conexión con el servidor (${api.defaults.baseURL}) o la subida tardó demasiado. Revisa tu internet y vuelve a intentarlo.`
+  }
+  const msg = res.data?.message
+  const detail = Array.isArray(msg) ? msg.join(', ') : msg
+  if (res.status === 413) return `${STEP_FAILED[step]}: las fotos pesan demasiado.`
+  return `${STEP_FAILED[step]} (${res.status}${detail ? `: ${detail}` : ''}).`
+}
+
+export function StepReview({ form, onPrev, draftId = null }: Props) {
   const navigate = useNavigate()
   const [publishing, setPublishing] = useState(false)
   const [publishStep, setPublishStep] = useState(0)
   const [done, setDone] = useState(false)
-  const [vehicleId, setVehicleId] = useState<string | null>(null)
+  const [vehicleId, setVehicleId] = useState<string | null>(draftId)
+  const draftSaved = useRef(false)
   const [error, setError] = useState('')
+  const publishStepRef = useRef(0)
+  // En un reintento se retoma desde lo que ya se subió (galería lista, fotos 3D ya enviadas)
+  const uploaded = useRef({ galleryFiles: 0, reconstructionFiles: 0 })
+  const [reconProgress, setReconProgress] = useState('')
   const covered3D = form.reconstructionImages.filter((a) => a.file !== null).length + form.freeImages.length
+
+  function goTo(step: number) {
+    publishStepRef.current = step
+    setPublishStep(step)
+  }
 
   async function handlePublish() {
     setPublishing(true)
     setError('')
     try {
-      // 1. Crear vehículo en borrador
-      setPublishStep(0)
-      const { data: vehicle } = await api.post('/vehicles', {
-        brand: form.brand,
-        model: form.model,
-        year: Number(form.year),
-        price: Number(form.price),
-        mileage: Number(form.mileage),
-        transmission: form.transmission || undefined,
-        fuel_type: form.fuelType || undefined,
-        body_type: form.bodyType || undefined,
-        color: form.color || undefined,
-        doors: form.doors ? Number(form.doors) : undefined,
-        location: form.location,
-        region: form.region || undefined,
-        description: form.description || undefined,
-      })
-      setVehicleId(vehicle.id)
+      // 1. Crear vehículo en borrador (en un reintento se reutiliza el que ya se creó)
+      goTo(0)
+      let id = vehicleId
+      if (!id) {
+        const { data: vehicle } = await api.post('/vehicles', vehiclePayload(form))
+        id = vehicle.id as string
+        setVehicleId(id)
+      } else if (draftId && !draftSaved.current) {
+        // Borrador retomado: se guardan los datos por si se corrigieron en el paso 1
+        await api.patch(`/vehicles/${id}`, vehiclePayload(form))
+        draftSaved.current = true
+      }
 
-      // 2. Subir fotos de galería
-      if (form.galleryImages.length > 0) {
-        setPublishStep(1)
-        const fd = new FormData()
-        form.galleryImages.forEach((f) => fd.append('images', f))
-        await api.post(`/upload/vehicles/${vehicle.id}/images`, fd, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        })
+      // 2. Subir fotos de galería: achicadas en el teléfono y por tandas (todas juntas a tamaño completo
+      // superaban la memoria del servidor o su límite de 10 MB por foto, y la subida se cortaba).
+      const gallery = form.galleryImages
+      if (gallery.length > 0 && uploaded.current.galleryFiles < gallery.length) {
+        goTo(1)
+        while (uploaded.current.galleryFiles < gallery.length) {
+          const from = uploaded.current.galleryFiles
+          const batch = gallery.slice(from, from + GALLERY_BATCH_SIZE)
+          setReconProgress(`${from} / ${gallery.length}`)
+          const fd = new FormData()
+          for (const f of batch) fd.append('images', await prepareImage(f, GALLERY_IMAGE))
+          await api.post(`/upload/vehicles/${id}/images`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          })
+          uploaded.current.galleryFiles = from + batch.length
+        }
+        setReconProgress('')
       }
 
       // 3. Subir fotos de reconstrucción 3D (guiadas + libres)
       const guidedFiles = form.reconstructionImages.filter((a) => a.file !== null).map((a) => a.file!)
       const allReconFiles = [...guidedFiles, ...form.freeImages]
-      if (allReconFiles.length > 0) {
-        setPublishStep(2)
-        const fd = new FormData()
-        allReconFiles.forEach((f) => fd.append('images', f))
-        await api.post(`/upload/vehicles/${vehicle.id}/reconstruction`, fd, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        })
+      if (allReconFiles.length > 0 && uploaded.current.reconstructionFiles < allReconFiles.length) {
+        goTo(2)
+        // Por tandas: un solo request con 100+ fotos agota la memoria del servidor y se corta en el móvil.
+        // El servidor crea el job 3D recién con la última tanda (finalize=true).
+        while (uploaded.current.reconstructionFiles < allReconFiles.length) {
+          const from = uploaded.current.reconstructionFiles
+          const batch = allReconFiles.slice(from, from + RECON_BATCH_SIZE)
+          const isLast = from + batch.length >= allReconFiles.length
+          setReconProgress(`${from} / ${allReconFiles.length}`)
+          const fd = new FormData()
+          for (const f of batch) fd.append('images', await prepareImage(f, RECONSTRUCTION_IMAGE))
+          await api.post(`/upload/vehicles/${id}/reconstruction`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            params: { finalize: isLast },
+          })
+          uploaded.current.reconstructionFiles = from + batch.length
+        }
+        setReconProgress('')
       }
 
       // 4. Publicar vehículo
-      setPublishStep(3)
-      await api.patch(`/vehicles/${vehicle.id}/publish`)
+      goTo(3)
+      await api.patch(`/vehicles/${id}/publish`)
 
       setDone(true)
     } catch (err: any) {
-      setError(err.response?.data?.message ?? 'Error al publicar. Intenta de nuevo.')
+      setError(describePublishError(err, publishStepRef.current))
     } finally {
       setPublishing(false)
     }
@@ -98,15 +164,15 @@ export function StepReview({ form, onPrev }: Props) {
             {covered3D >= 24 && ' El procesamiento 3D comenzará en breve.'}
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
           {vehicleId && (
             <button onClick={() => navigate(`/vehicles/${vehicleId}`)}
-              className="glow-primary px-8 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all">
+              className="glow-primary whitespace-nowrap px-8 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all">
               VER PUBLICACIÓN
             </button>
           )}
           <button onClick={() => navigate('/dashboard')}
-            className="px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all">
+            className="whitespace-nowrap px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all">
             IR A MI CUENTA
           </button>
         </div>
@@ -188,20 +254,22 @@ export function StepReview({ form, onPrev }: Props) {
       {publishing && (
         <div className="mb-6 bg-[var(--color-surface-container)] rounded-xl p-4 flex items-center gap-3">
           <span className="material-symbols-outlined text-[var(--color-primary)] animate-spin text-base">progress_activity</span>
-          <p className="text-[var(--color-on-surface-variant)] text-sm">{STEPS_PUBLISH[publishStep]}</p>
+          <p className="text-[var(--color-on-surface-variant)] text-sm">
+            {STEPS_PUBLISH[publishStep]}{publishStep === 2 && reconProgress ? ` (${reconProgress})` : ''}
+          </p>
         </div>
       )}
 
-      <div className="flex justify-between">
+      <div className="flex justify-between gap-3">
         <button type="button" onClick={onPrev} disabled={publishing}
-          className="px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all flex items-center gap-2 disabled:opacity-40">
+          className="shrink-0 whitespace-nowrap px-4 sm:px-8 py-3 border border-[var(--color-outline-variant)]/50 text-[var(--color-on-surface)] label-caps rounded-lg hover:bg-[var(--color-surface-container)] transition-all flex items-center gap-2 disabled:opacity-40">
           <span className="material-symbols-outlined text-base">arrow_back</span>
           ANTERIOR
         </button>
         <button type="button" onClick={handlePublish} disabled={publishing}
-          className="glow-primary px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all flex items-center gap-2 disabled:opacity-70">
+          className="glow-primary flex-1 sm:flex-none min-w-0 whitespace-nowrap px-4 sm:px-10 py-3 bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] label-caps font-bold rounded-lg hover:bg-[var(--color-primary)] transition-all flex items-center justify-center gap-2 disabled:opacity-70">
           {publishing ? (
-            <><span className="w-4 h-4 border-2 border-[var(--color-on-primary-container)]/30 border-t-[var(--color-on-primary-container)] rounded-full animate-spin" />PUBLICANDO...</>
+            <><span className="shrink-0 w-4 h-4 border-2 border-[var(--color-on-primary-container)]/30 border-t-[var(--color-on-primary-container)] rounded-full animate-spin" />PUBLICANDO...</>
           ) : (
             <><span className="material-symbols-outlined text-base">rocket_launch</span>PUBLICAR AHORA</>
           )}
